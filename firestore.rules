@@ -62,11 +62,12 @@ service cloud.firestore {
         let shop = get(/databases/$(database)/documents/shop/state).data;
         let i = d.items;
         let k = i.keys();
-        return d.keys().hasOnly(['table', 'customerName', 'items', 'total', 'status', 'createdAt'])
+        return d.keys().hasOnly(['table', 'customerName', 'items', 'total', 'status', 'createdAt', 'paidAt'])
           && shop.open == true
           && d.table is int && d.table >= 1 && d.table <= shop.tables
           && d.customerName is string && d.customerName.size() <= 40
-          && d.status == 'PENDING_PAYMENT'
+          && d.status == 'PREPARING'
+          && d.paidAt == null
           && d.createdAt == request.time
           && i is map && k.size() >= 1 && k.size() <= 8
           && lineOk(k, 0) && lineOk(k, 1) && lineOk(k, 2) && lineOk(k, 3)
@@ -78,16 +79,23 @@ service cloud.firestore {
         let from = resource.data.status;
         let to = request.resource.data.status;
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-          && ((from == 'PENDING_PAYMENT' && to in ['PREPARING', 'CANCELLED'])
-            || (from == 'PREPARING' && to == 'READY')
-            || (from == 'READY' && to == 'DELIVERED'));
+          && ((from == 'PREPARING' && to == 'READY')
+            || (from == 'READY' && to == 'DELIVERED')
+            || (from != 'CANCELLED' && to == 'CANCELLED' && resource.data.paidAt == null));
+      }
+      // Payment is separate from cooking: a table can pay at any time, usually at the end.
+      function validPayment() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidAt'])
+          && resource.data.paidAt == null
+          && request.resource.data.paidAt == request.time
+          && resource.data.status != 'CANCELLED';
       }
 
       // A customer can open their own order because only they know its random id.
       allow get: if true;
       allow list: if isOwner();
       allow create: if validOrder();
-      allow update: if isOwner() && validStep();
+      allow update: if isOwner() && (validStep() || validPayment());
     }
   }
 }

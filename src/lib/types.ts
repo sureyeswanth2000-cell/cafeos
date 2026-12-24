@@ -14,7 +14,7 @@ export type MenuItem = {
 
 export type Shop = { open: boolean; tables: number };
 
-export type OrderStatus = 'PENDING_PAYMENT' | 'PREPARING' | 'READY' | 'DELIVERED' | 'CANCELLED';
+export type OrderStatus = 'PREPARING' | 'READY' | 'DELIVERED' | 'CANCELLED';
 
 export type OrderLine = { name: string; nameTe: string; price: number; qty: number };
 
@@ -27,6 +27,8 @@ export type Order = {
   status: OrderStatus;
   /** null for a moment on the device that wrote it, until the server fills it in. */
   createdAt: Timestamp | null;
+  /** null until the owner confirms payment. */
+  paidAt: Timestamp | null;
 };
 
 export const LOW_STOCK = 10;

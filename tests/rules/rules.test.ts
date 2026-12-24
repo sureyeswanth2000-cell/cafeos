@@ -46,7 +46,7 @@ function place(db: Firestore, id: string, { n = 1, qty = 2, takes = qty, order =
     if (takes) batch.update(doc(db, `menu/i${i}`), { stock: 10 - takes, lastOrder: id });
   }
   batch.set(doc(db, 'orders', id), {
-    table: 4, customerName: '', items, total, status: 'PENDING_PAYMENT', createdAt: serverTimestamp(), ...order,
+    table: 4, customerName: '', items, total, status: 'PREPARING', createdAt: serverTimestamp(), paidAt: null, ...order,
   });
   return batch.commit();
 }
@@ -64,7 +64,8 @@ test.each<[string, Opts]>([
   ['less stock taken than ordered', { takes: 1 }],
   ['more than is in stock', { qty: 11 }],
   ['a table that does not exist', { order: { table: 11 } }],
-  ['already marked as paid', { order: { status: 'PREPARING' } }],
+  ['already marked as paid', { order: { paidAt: serverTimestamp() } }],
+  ['already marked as delivered', { order: { status: 'DELIVERED' } }],
   ['a quantity that is not a whole number', { qty: 1.5, takes: 1.5 }],
   ['a negative quantity', { qty: -1 }],
   ['a renamed item', { line: { name: 'Free tea' } }],
@@ -88,7 +89,7 @@ test('a customer cannot take stock for an item that is not in the order', async 
   batch.update(doc(customer, 'menu/i1'), { stock: 0, lastOrder: 'a' });
   batch.set(doc(customer, 'orders/a'), {
     table: 4, customerName: '', items: { i0: { name: 'Item 0', nameTe: '', price: 10, qty: 2 } },
-    total: 20, status: 'PENDING_PAYMENT', createdAt: serverTimestamp(),
+    total: 20, status: 'PREPARING', createdAt: serverTimestamp(), paidAt: null,
   });
   await assertFails(batch.commit());
 });
@@ -100,7 +101,8 @@ test('customers cannot change stock, prices, the shop or an order status', async
     await assertFails(updateDoc(doc(db, 'menu/i0'), { stock: 6, lastOrder: 'a' })); // reusing an old order
     await assertFails(updateDoc(doc(db, 'menu/i0'), { price: 1 }));
     await assertFails(setDoc(doc(db, 'shop/state'), { open: false, tables: 1 }));
-    await assertFails(updateDoc(doc(db, 'orders/a'), { status: 'PREPARING' }));
+    await assertFails(updateDoc(doc(db, 'orders/a'), { status: 'READY' }));
+    await assertFails(updateDoc(doc(db, 'orders/a'), { paidAt: serverTimestamp() }));
     await assertFails(setDoc(doc(db, 'owners', '+918888888888'), {}));
   }
 });
@@ -116,9 +118,27 @@ test('only the owner can list orders; a customer can open their own by id', asyn
 test('the owner moves an order forward one step at a time', async () => {
   await place(customer, 'a');
   const to = (status: string) => updateDoc(doc(owner, 'orders/a'), { status });
-  await assertFails(to('READY'));
-  await assertSucceeds(to('PREPARING'));
-  await assertFails(to('CANCELLED'));
+  await assertFails(to('DELIVERED'));
   await assertSucceeds(to('READY'));
+  await assertFails(to('PREPARING'));
   await assertSucceeds(to('DELIVERED'));
+});
+
+test('an order can be paid once, at any stage, and is then final', async () => {
+  await place(customer, 'a');
+  const order = doc(owner, 'orders/a');
+  await assertFails(updateDoc(order, { paidAt: new Date(0) }));
+  await assertSucceeds(updateDoc(order, { paidAt: serverTimestamp() }));
+  await assertFails(updateDoc(order, { paidAt: serverTimestamp() })); // a second counter pressing the button
+  await assertFails(updateDoc(order, { paidAt: null }));
+  await assertFails(updateDoc(order, { status: 'CANCELLED' }));
+  await assertSucceeds(updateDoc(order, { status: 'READY' }));
+});
+
+test('an unpaid order can be cancelled once, and not paid afterwards', async () => {
+  await place(customer, 'a');
+  const order = doc(owner, 'orders/a');
+  await assertSucceeds(updateDoc(order, { status: 'CANCELLED' }));
+  await assertFails(updateDoc(order, { status: 'CANCELLED' }));
+  await assertFails(updateDoc(order, { paidAt: serverTimestamp() }));
 });

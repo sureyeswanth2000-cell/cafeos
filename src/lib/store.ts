@@ -1,6 +1,6 @@
 import {
-  addDoc, collection, doc, increment, onSnapshot, query, runTransaction,
-  serverTimestamp, setDoc, updateDoc, where, writeBatch,
+  addDoc, and, collection, doc, increment, onSnapshot, or, query, runTransaction,
+  serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import type { MenuItem, Order, OrderLine, OrderStatus, Shop } from './types';
@@ -23,16 +23,36 @@ export const watchMenu = (cb: (items: MenuItem[]) => void, onError: OnError) =>
 export const watchOrder = (id: string, cb: (o: Order | null) => void, onError: OnError) =>
   onSnapshot(doc(ordersCol, id), (d) => cb(d.exists() ? ({ ...d.data(), id: d.id } as Order) : null), onError);
 
-/** Active orders, oldest first. */
-export const watchActiveOrders = (cb: (orders: Order[]) => void, onError: OnError) =>
-  onSnapshot(query(ordersCol, where('status', 'in', ['PENDING_PAYMENT', 'PREPARING', 'READY'])), (s) => {
+/** Orders still to be delivered or paid, oldest first. */
+export const watchOpenOrders = (cb: (orders: Order[]) => void, onError: OnError) =>
+  onSnapshot(query(ordersCol, or(
+    where('status', 'in', ['PREPARING', 'READY']),
+    and(where('status', '==', 'DELIVERED'), where('paidAt', '==', null)),
+  )), (s) => {
     const orders = s.docs.map((d) => ({ ...d.data(), id: d.id }) as Order);
     const time = (o: Order) => o.createdAt?.toMillis() ?? Infinity;
     cb(orders.sort((a, b) => time(a) - time(b)));
   }, onError);
 
-/** A problem the customer can act on; its message is shown as is. */
-export class OrderError extends Error {}
+/** Orders paid between two times. */
+export const watchSales = (from: Date, to: Date, cb: (orders: Order[]) => void, onError: OnError) =>
+  onSnapshot(
+    query(ordersCol, where('paidAt', '>=', Timestamp.fromDate(from)), where('paidAt', '<', Timestamp.fromDate(to))),
+    (s) => cb(s.docs.map((d) => ({ ...d.data(), id: d.id }) as Order)),
+    onError,
+  );
+
+export type OrderProblem =
+  | { kind: 'soldOut' | 'priceChanged'; item: MenuItem }
+  | { kind: 'onlyLeft'; item: MenuItem; left: number }
+  | { kind: 'busy' };
+
+/** A problem the customer can act on. */
+export class OrderError extends Error {
+  constructor(readonly problem: OrderProblem) {
+    super(problem.kind);
+  }
+}
 
 /**
  * Places the order, trying again if another table changed the stock at the same moment.
@@ -45,7 +65,7 @@ export async function placeOrder(table: number, customerName: string, cart: { it
     } catch (e) {
       const busy = ['permission-denied', 'aborted', 'failed-precondition'].includes((e as { code?: string }).code ?? '');
       if (!busy) throw e;
-      if (attempt === 8) throw new OrderError('The shop is very busy. Please tap Place Order again.');
+      if (attempt === 8) throw new OrderError({ kind: 'busy' });
       await new Promise((r) => setTimeout(r, Math.random() * 150 * attempt));
     }
   }
@@ -60,16 +80,16 @@ async function tryOrder(table: number, customerName: string, cart: { item: MenuI
     let total = 0;
     cart.forEach(({ item, qty }, i) => {
       const now = fresh[i]?.data() as Omit<MenuItem, 'id'> | undefined;
-      if (!now || now.hidden || now.stock === 0) throw new OrderError(`${item.name} is sold out.`);
-      if (now.stock < qty) throw new OrderError(`Only ${now.stock} ${item.name} left.`);
-      if (now.price !== item.price) throw new OrderError(`The price of ${item.name} just changed. Please check your order.`);
+      if (!now || now.hidden || now.stock === 0) throw new OrderError({ kind: 'soldOut', item });
+      if (now.stock < qty) throw new OrderError({ kind: 'onlyLeft', item, left: now.stock });
+      if (now.price !== item.price) throw new OrderError({ kind: 'priceChanged', item });
       items[item.id] = { name: now.name, nameTe: now.nameTe, price: now.price, qty };
       total += now.price * qty;
       tx.update(doc(menuCol, item.id), { stock: now.stock - qty, lastOrder: orderRef.id });
     });
     tx.set(orderRef, {
       table, customerName: customerName.trim(), items, total,
-      status: 'PENDING_PAYMENT', createdAt: serverTimestamp(),
+      status: 'PREPARING', createdAt: serverTimestamp(), paidAt: null,
     });
   });
   return orderRef.id;
@@ -77,7 +97,21 @@ async function tryOrder(table: number, customerName: string, cart: { item: MenuI
 
 export const setStatus = (id: string, status: OrderStatus) => updateDoc(doc(ordersCol, id), { status });
 
-/** Cancels an unpaid order and puts its items back in stock. */
+/** Marks a table's whole bill as paid. */
+export async function payBill(orders: Order[]) {
+  const batch = writeBatch(db);
+  for (const o of orders) batch.update(doc(ordersCol, o.id), { paidAt: serverTimestamp() });
+  await batch.commit();
+}
+
+/** Closes a delivered bill nobody paid. It is not counted as a sale, and nothing returns to stock. */
+export async function closeUnpaid(orders: Order[]) {
+  const batch = writeBatch(db);
+  for (const o of orders) batch.update(doc(ordersCol, o.id), { status: 'CANCELLED' });
+  await batch.commit();
+}
+
+/** Cancels an unpaid order that was not delivered and puts its items back in stock. */
 export async function cancelOrder(order: Order) {
   const batch = writeBatch(db);
   batch.update(doc(ordersCol, order.id), { status: 'CANCELLED' });

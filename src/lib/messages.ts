@@ -14,15 +14,15 @@ export const say = {
       : "Good morning. Please enter or speak today's item stock count.",
   newOrder: (l: Lang, o: Order) =>
     l === 'te'
-      ? `టేబుల్ ${o.table} నుండి కొత్త ఆర్డర్. ${lines(l, o.items)}. మొత్తం ${o.total} రూపాయలు. పేమెంట్ కన్ఫర్మ్ చేయండి.`
-      : `New order from Table ${o.table}. ${lines(l, o.items)}. Total ${o.total} rupees. Please confirm payment.`,
+      ? `టేబుల్ ${o.table} నుండి కొత్త ఆర్డర్. ${lines(l, o.items)}. మొత్తం ${o.total} రూపాయలు.`
+      : `New order from Table ${o.table}. ${lines(l, o.items)}. Total ${o.total} rupees.`,
   lowStock: (l: Lang, i: MenuItem) =>
     l === 'te'
       ? `స్టాక్ తక్కువగా ఉంది. ${nameIn(l, i)} ${i.stock} మాత్రమే మిగిలాయి.`
       : `Low stock alert. Only ${i.stock} ${i.name} left.`,
   soldOut: (l: Lang, i: MenuItem) => (l === 'te' ? `${nameIn(l, i)} అయిపోయింది.` : `${i.name} is sold out.`),
-  paid: (l: Lang, table: number) =>
-    l === 'te' ? `టేబుల్ ${table} పేమెంట్ వచ్చింది.` : `Table ${table} payment confirmed.`,
+  paid: (l: Lang, table: number, total: number) =>
+    l === 'te' ? `టేబుల్ ${table}, ${total} రూపాయల పేమెంట్ వచ్చింది.` : `Table ${table} paid ${total} rupees.`,
   ready: (l: Lang, table: number) => (l === 'te' ? `టేబుల్ ${table} ఆర్డర్ రెడీ.` : `Table ${table} order ready.`),
   noMatch: (l: Lang, table: number) =>
     l === 'te' ? `టేబుల్ ${table} కి అలాంటి ఆర్డర్ లేదు.` : `No matching order for Table ${table}.`,

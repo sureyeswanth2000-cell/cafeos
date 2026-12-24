@@ -3,15 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { auth } from '../lib/auth';
 import { say } from '../lib/messages';
 import { canListen, canSpeak, hasVoice, listen, onVoicesChanged, speak } from '../lib/speech';
-import { saveShop, setStatus, setStock, watchActiveOrders, watchMenu, watchShop } from '../lib/store';
+import { payBill, saveShop, setStatus, setStock, watchOpenOrders, watchMenu, watchShop } from '../lib/store';
 import { type Lang, LOW_STOCK, type MenuItem, type Order, type Shop } from '../lib/types';
 import { parseCommand } from '../lib/voice';
+import Bills from './Bills';
 import MenuEditor from './MenuEditor';
 import Orders from './Orders';
+import Sales from './Sales';
 import Stock from './Stock';
 import Tables from './Tables';
 
-const TABS = ['Orders', 'Stock', 'Menu', 'Tables'] as const;
+const TABS = ['Orders', 'Bills', 'Sales', 'Stock', 'Menu', 'Tables'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function Dashboard() {
@@ -43,9 +45,9 @@ export default function Dashboard() {
     let stock: Map<string, number> | undefined;
     const stop = [
       watchShop(setShop, lost),
-      watchActiveOrders((list) => {
+      watchOpenOrders((list) => {
         for (const o of list) {
-          if (known && !known.has(o.id) && o.status === 'PENDING_PAYMENT') announce((l) => say.newOrder(l, o));
+          if (known && !known.has(o.id) && o.status === 'PREPARING') announce((l) => say.newOrder(l, o));
         }
         known = new Set([...(known ?? []), ...list.map((o) => o.id)]);
         setOrders(list);
@@ -83,11 +85,19 @@ export default function Dashboard() {
     };
   }, []);
 
-  const move = useCallback(async (order: Order, to: 'PREPARING' | 'READY' | 'DELIVERED') => {
+  const move = useCallback(async (order: Order, to: 'READY' | 'DELIVERED') => {
     try {
       await setStatus(order.id, to);
-      if (to === 'PREPARING') announce((l) => say.paid(l, order.table));
       if (to === 'READY') announce((l) => say.ready(l, order.table));
+    } catch {
+      fail();
+    }
+  }, [announce, fail]);
+
+  const pay = useCallback(async (table: number, bill: Order[]) => {
+    try {
+      await payBill(bill);
+      announce((l) => say.paid(l, table, bill.reduce((sum, o) => sum + o.total, 0)));
     } catch {
       fail();
     }
@@ -109,15 +119,15 @@ export default function Dashboard() {
     setNotice({ text: `Heard: “${text}”` });
 
     if (command.type === 'paid' || command.type === 'ready') {
-      const from = command.type === 'paid' ? 'PENDING_PAYMENT' : 'PREPARING';
-      const matches = open.filter((o) => o.table === command.table && o.status === from);
-      if (matches.length === 1) return move(matches[0]!, command.type === 'paid' ? 'PREPARING' : 'READY');
+      const matches = open.filter((o) => o.table === command.table && (command.type === 'paid' ? o.paidAt === null : o.status === 'PREPARING'));
+      if (command.type === 'paid' && matches.length > 0) return pay(command.table, matches); // the whole bill
+      if (matches.length === 1) return move(matches[0]!, 'READY');
       const problem = matches.length === 0 ? say.noMatch : say.several;
       setNotice({ text: `Heard: “${text}”. ${problem('en', command.table)}`, bad: true });
       return announce((l) => problem(l, command.table));
     }
     if (command.type === 'openOrders') {
-      return announce((l) => say.openOrders(l, open.filter((o) => o.status !== 'READY')));
+      return announce((l) => say.openOrders(l, open.filter((o) => o.status === 'PREPARING')));
     }
     if (command.type === 'stock') {
       const unclear = command.unclear.length > 0 ? ` Not understood: ${command.unclear.join(', ')}.` : '';
@@ -165,6 +175,10 @@ export default function Dashboard() {
     return <p className={`p-6 text-lg ${notice?.bad ? 'font-semibold text-brick' : ''}`}>{notice?.text ?? 'Loading…'}</p>;
   }
 
+  const toServe = orders.filter((o) => o.status !== 'DELIVERED');
+  const unpaid = orders.filter((o) => o.paidAt === null);
+  const badge: Partial<Record<Tab, number>> = { Orders: toServe.length, Bills: new Set(unpaid.map((o) => o.table)).size };
+
   return (
     <div className="mx-auto max-w-5xl pb-44 print:max-w-none print:pb-0">
       <header className="space-y-3 bg-bottle p-4 text-white print:hidden">
@@ -192,17 +206,19 @@ export default function Dashboard() {
         )}
       </header>
 
-      <nav className="grid grid-cols-4 border-b-2 border-neutral-300 print:hidden">
+      <nav className="grid grid-cols-3 border-b-2 sm:grid-cols-6 border-neutral-300 print:hidden">
         {TABS.map((t) => (
           <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}
             className={`min-h-16 text-lg font-bold ${t === tab ? 'border-b-4 border-bottle text-bottle' : 'text-neutral-600'}`}>
-            {t}{t === 'Orders' && orders.length > 0 && ` (${orders.length})`}
+            {t}{badge[t] ? ` (${badge[t]})` : ''}
           </button>
         ))}
       </nav>
 
       <main className="p-4 print:p-0">
-        {tab === 'Orders' && <Orders orders={orders} onMove={move} onFail={fail} />}
+        {tab === 'Orders' && <Orders orders={toServe} onMove={move} onFail={fail} />}
+        {tab === 'Bills' && <Bills orders={unpaid} onPaid={pay} onFail={fail} />}
+        {tab === 'Sales' && <Sales unpaid={unpaid.reduce((sum, o) => sum + o.total, 0)} />}
         {tab === 'Stock' && <Stock items={menu} onSave={saveStock} onFail={fail} onDone={() => setTab('Orders')} />}
         {tab === 'Menu' && <MenuEditor items={menu} onFail={fail} />}
         {tab === 'Tables' && <Tables count={shop.tables} onFail={fail} />}
@@ -213,7 +229,7 @@ export default function Dashboard() {
           <p role="status" className={`mb-2 text-lg ${notice?.bad ? 'font-semibold text-brick' : ''}`}>
             {listening
               ? 'Listening…'
-              : (notice?.text ?? (canListen ? 'Say “Table 4 paid”, “Table 4 ready”, “Open orders” or “100 tea, 60 coffee”.' : 'Voice commands need Chrome. The buttons still work.'))}
+              : (notice?.text ?? (canListen ? 'Say “Table 4 ready”, “Table 4 paid”, “Open orders” or “100 tea, 60 coffee”.' : 'Voice commands need Chrome. The buttons still work.'))}
           </p>
           <button onClick={mic} disabled={!canListen} aria-pressed={listening}
             className={`btn-xl min-h-20 w-full text-2xl ${listening ? 'bg-brick text-white' : 'bg-bottle text-white'}`}>
