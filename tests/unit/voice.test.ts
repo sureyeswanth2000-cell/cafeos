@@ -18,6 +18,7 @@ describe('orders', () => {
     ['Table 4 paid', 'paid', 4],
     ['4 paid', 'paid', 4],
     ['table four paid', 'paid', 4],
+    ['table number 4 order ready', 'ready', 4],
     ['table for paid', 'paid', 4],
     ['payment received for table 2', 'paid', 2],
     ['table twelve ready', 'ready', 12],
@@ -25,9 +26,16 @@ describe('orders', () => {
     ['టేబుల్ 4 పెయిడ్', 'paid', 4],
     ['టేబుల్ నాలుగు పేమెంట్', 'paid', 4],
     ['టేబుల్ రెండు రెడీ', 'ready', 2],
-  ])('%s', (text, type, table) => expect(parse(text)).toEqual({ type, table }));
+  ])('%s', (text, type, number) => expect(parse(text)).toEqual({ type, by: 'table', number }));
 
-  test.each(['table 4 not paid', 'table 4 and 5 paid', 'paid', 'table paid', 'table 4', 'table 4 paid and ready', 'hello', ''])(
+  test.each([
+    ['order 44 ready', 'ready', 44],
+    ['order number 44 paid', 'paid', 44],
+    ['number 44 paid', 'paid', 44],
+    ['ఆర్డర్ 44 రెడీ', 'ready', 44],
+  ])('%s', (text, type, number) => expect(parse(text)).toEqual({ type, by: 'order', number }));
+
+  test.each(['table 4 not paid', 'table 4 and 5 paid', 'paid', 'table paid', 'table 4', 'table 4 paid and ready', 'order 44 table 4 ready', 'hello', ''])(
     'does nothing for "%s"',
     (text) => expect(parse(text)).toEqual({ type: 'unknown' }),
   );

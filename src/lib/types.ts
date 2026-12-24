@@ -20,6 +20,8 @@ export type OrderLine = { name: string; nameTe: string; price: number; qty: numb
 
 export type Order = {
   id: string;
+  /** Shown to the customer. A table keeps one number until it pays. */
+  number: number;
   table: number;
   customerName: string;
   items: Record<string, OrderLine>;
@@ -31,6 +33,12 @@ export type Order = {
   paidAt: Timestamp | null;
 };
 
+/** An order being prepared, as every customer can see it. */
+export type QueueEntry = { id: string; number: number; createdAt: Timestamp | null };
+
+export type Role = 'owner' | 'staff';
+export type StaffMember = { phone: string; name: string };
+
 export const LOW_STOCK = 10;
-export const MAX_LINES = 8; // same limits as firestore.rules
+export const MAX_LINES = 6; // same limits as firestore.rules
 export const MAX_QTY = 20;

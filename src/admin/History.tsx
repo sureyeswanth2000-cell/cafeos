@@ -134,11 +134,11 @@ function Report({ orders }: { orders: Order[] }) {
           <h3 className="mt-8 text-xl font-bold">Paid orders</h3>
           <ul className="divide-y divide-neutral-200">
             {bills.map((bill) => {
-              const { id, table, paidAt } = bill[0]!;
+              const { id, number, table, paidAt } = bill[0]!;
               const names = [...new Set(bill.map((o) => o.customerName).filter(Boolean))].join(', ');
               return (
                 <li key={id} className="py-3 text-lg">
-                  <p className="flex justify-between gap-3 font-semibold"><span>Table {table}</span><span className="tabular-nums">{rupees(billTotal(bill))}</span></p>
+                  <p className="flex justify-between gap-3 font-semibold"><span>#{number} · Table {table}</span><span className="tabular-nums">{rupees(billTotal(bill))}</span></p>
                   <p>{bill.flatMap((o) => Object.values(o.items)).map((l) => `${l.qty} × ${l.name}`).join(', ')}</p>
                   <p className="text-neutral-700">{paidAt && when(paidAt.toDate())}{names && ` · ${names}`}</p>
                 </li>

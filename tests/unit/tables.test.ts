@@ -5,7 +5,7 @@ import { dayStart, isAddition, paidTogether } from '../../src/lib/tables';
 import type { Order } from '../../src/lib/types';
 
 const order = (id: string, table: number, more: Partial<Order> = {}): Order => ({
-  id, table, customerName: '', total: 30, status: 'PREPARING', createdAt: null, paidAt: null,
+  id, number: 7, table, customerName: '', total: 30, status: 'PREPARING', createdAt: null, paidAt: null,
   items: { c: { name: 'Filter Coffee', nameTe: 'ఫిల్టర్ కాఫీ', price: 30, qty: 1 } }, ...more,
 });
 
@@ -24,7 +24,7 @@ test('the first order, another table, or a table that has paid starts a new orde
 
 test('says how many items were added, in both languages', () => {
   const o = order('b', 44);
-  expect(say.added('en', o, 50)).toBe('1 more item added to Table 44 order. 1 Filter Coffee. The bill is now 50 rupees.');
+  expect(say.added('en', o, 50)).toBe('1 more item added to order number 7, Table 44. 1 Filter Coffee. The bill is now 50 rupees.');
   o.items.c!.qty = 3;
   expect(say.added('en', o, 110)).toContain('3 more items added');
   expect(say.added('te', o, 110)).toContain('టేబుల్ 44');

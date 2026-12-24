@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { itemName, problemText, TEXT } from '../lib/customer-text';
+import { place } from '../lib/queue';
 import { canSpeak, speak } from '../lib/speech';
-import { OrderError, placeOrder, watchMenu, watchOrder, watchShop } from '../lib/store';
-import { type Lang, LOW_STOCK, MAX_LINES, MAX_QTY, type MenuItem, type Order, type Shop } from '../lib/types';
+import { OrderError, placeOrder, watchMenu, watchOrder, watchQueue, watchShop } from '../lib/store';
+import { type Lang, LOW_STOCK, MAX_LINES, MAX_QTY, type MenuItem, type Order, type QueueEntry, type Shop } from '../lib/types';
 
 const ONE_DAY = 24 * 60 * 60 * 1000;
 const LANG_KEY = 'chaiflow-customer-language';
@@ -45,6 +46,7 @@ export default function TablePage() {
   const [sound, setSound] = useState(false); // off until tapped: browsers need a tap before they speak
   const [shop, setShop] = useState<Shop>();
   const [menu, setMenu] = useState<MenuItem[]>();
+  const [queue, setQueue] = useState<QueueEntry[]>();
   const [offline, setOffline] = useState(false);
   const failed = useCallback(() => setOffline(true), []);
   const { mine, add } = useMyOrders(table, failed);
@@ -54,6 +56,10 @@ export default function TablePage() {
     const stop = [watchShop(setShop, failed), watchMenu(setMenu, failed)];
     return () => stop.forEach((f) => f());
   }, [failed]);
+
+  // Only followed while the shop is open.
+  const open = shop?.open ?? false;
+  useEffect(() => (open ? watchQueue(setQueue, failed) : undefined), [open, failed]);
 
   // Tell the customer when an order moves on.
   const seen = useRef(new Map<string, Order['status']>());
@@ -88,6 +94,7 @@ export default function TablePage() {
     if (table < 1 || table > shop.tables) return note(t.noTableTitle, t.noTable);
     return (
       <>
+        {shop.open && queue && <Queue queue={queue} mine={mine} lang={lang} />}
         {mine.length > 0 && <MyOrders orders={mine} lang={lang} />}
         {shop.open
           ? <Menu table={table} lang={lang} items={menu.filter((i) => !i.hidden)} onPlaced={(id) => { add(id); window.scrollTo({ top: 0 }); }} />
@@ -119,6 +126,25 @@ export default function TablePage() {
   );
 }
 
+function Queue({ queue, mine, lang }: { queue: QueueEntry[]; mine: Order[]; lang: Lang }) {
+  const t = TEXT[lang];
+  const { waiting, now, own, before } = place(queue, mine.map((o) => o.id));
+  if (own === undefined) return <p className="bg-marigold px-4 py-2 text-center text-lg font-semibold">{t.waiting(waiting)}</p>;
+  return (
+    <section aria-live="polite" className="bg-marigold px-4 py-3 text-center">
+      <dl className="grid grid-cols-2 gap-3">
+        {[[t.yourNumber, own], [t.nowPreparing, now]].map(([label, n]) => (
+          <div key={label} className="flex flex-col-reverse justify-end">
+            <dt className="font-semibold text-balance">{label}</dt>
+            <dd className="text-4xl leading-tight font-bold tabular-nums">{n}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-xl font-bold">{t.before(before)}</p>
+    </section>
+  );
+}
+
 const PROGRESS = { PREPARING: 1, READY: 2, DELIVERED: 3, CANCELLED: 0 };
 
 function MyOrders({ orders, lang }: { orders: Order[]; lang: Lang }) {
@@ -138,7 +164,9 @@ function MyOrders({ orders, lang }: { orders: Order[]; lang: Lang }) {
       <ul className="divide-y divide-neutral-200 px-4" aria-live="polite">
         {[...orders].reverse().map((o) => (
           <li key={o.id} className="py-3">
-            <p className={`text-lg font-bold ${o.status === 'CANCELLED' ? 'text-brick' : ''}`}>{t[o.status](o.table)}</p>
+            <p className={`flex justify-between gap-3 text-lg font-bold ${o.status === 'CANCELLED' ? 'text-brick' : ''}`}>
+              <span>{t[o.status](o.table)}</span><span className="tabular-nums">#{o.number}</span>
+            </p>
             {PROGRESS[o.status] > 0 && (
               <div aria-hidden className="mt-1 grid grid-cols-3 gap-1">
                 {[1, 2, 3].map((n) => <span key={n} className={`h-1.5 rounded-full ${n <= PROGRESS[o.status] ? 'bg-leaf' : 'bg-neutral-200'}`} />)}

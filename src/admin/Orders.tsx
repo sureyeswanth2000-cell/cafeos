@@ -19,9 +19,10 @@ export default function Orders({ orders, ...rest }: Props) {
     <ul className="grid items-start gap-4 sm:grid-cols-2">
       {tables.map(([table, list]) => (
         <li key={table} className="overflow-hidden rounded-xl border-2 border-neutral-400">
-          <h2 className="bg-marigold px-4 py-2 text-3xl font-bold">Table {table}</h2>
+          <h2 className="bg-marigold flex items-baseline justify-between px-4 py-2 text-3xl font-bold"><span>Table {table}</span><span className="tabular-nums">#{list[0]!.number}</span></h2>
           <ul className="divide-y-2 divide-neutral-300">
-            {list.map((o) => <Part key={o.id} order={o} added={isAddition(o, orders)} {...rest} />)}
+            {list.map((o) => <Part key={o.id} order={o} added={isAddition(o, orders)}
+              last={!orders.some((x) => x.id !== o.id && x.table === table && x.paidAt === null)} {...rest} />)}
           </ul>
         </li>
       ))}
@@ -29,7 +30,7 @@ export default function Orders({ orders, ...rest }: Props) {
   );
 }
 
-function Part({ order, added, onMove, onFail }: Omit<Props, 'orders'> & { order: Order; added: boolean }) {
+function Part({ order, added, last, onMove, onFail }: Omit<Props, 'orders'> & { order: Order; added: boolean; last: boolean }) {
   const [busy, setBusy] = useState(false);
   const ready = order.status === 'READY';
   const move = async (to: 'READY' | 'DELIVERED') => {
@@ -60,7 +61,7 @@ function Part({ order, added, onMove, onFail }: Omit<Props, 'orders'> & { order:
           Mark Ready & Deliver to Table {order.table}
         </button>
       )}
-      {order.paidAt === null && <Confirm label="Cancel this" yes="Yes, cancel" onYes={() => cancelOrder(order).catch(onFail)} />}
+      {order.paidAt === null && <Confirm label="Cancel this" yes="Yes, cancel" onYes={() => cancelOrder(order, last).catch(onFail)} />}
     </li>
   );
 }

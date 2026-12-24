@@ -1,20 +1,72 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // "owners" holds everyone who may sign in. Document id = phone number, e.g. +919999999999.
+    // The owner is added by hand in the Firebase console. Staff have role "staff" and are added in the app.
+    function member() {
+      return get(/databases/$(database)/documents/owners/$(request.auth.token.phone_number)).data;
+    }
+    function signedIn() {
+      return request.auth != null && 'phone_number' in request.auth.token;
+    }
+    function isTeam() {
+      return signedIn() && member().get('role', 'owner') in ['owner', 'staff'];
+    }
     function isOwner() {
-      return request.auth != null
-        && 'phone_number' in request.auth.token
-        && exists(/databases/$(database)/documents/owners/$(request.auth.token.phone_number));
+      return signedIn() && member().get('role', 'owner') == 'owner';
+    }
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function orderAfter(id) {
+      return getAfter(/databases/$(database)/documents/orders/$(id)).data;
     }
 
-    // Document id = owner's phone number, e.g. +919999999999. Added by hand in the Firebase console.
     match /owners/{phone} {
-      allow get: if request.auth != null && request.auth.token.phone_number == phone;
+      allow get: if signedIn() && request.auth.token.phone_number == phone;
+      allow list: if isOwner();
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly(['role', 'name'])
+        && request.resource.data.role == 'staff'
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40;
+      allow delete: if isOwner() && resource.data.get('role', 'owner') == 'staff';
     }
 
-    match /shop/{doc} {
+    match /shop/state {
       allow read: if true;
       allow write: if isOwner();
+      allow update: if isTeam() && changesOnly(['open']);
+    }
+
+    // The last order number given out. Goes up by one with each table's first order.
+    match /shop/counter {
+      allow read: if true;
+      allow write: if isTeam();
+      allow update: if changesOnly(['number', 'lastOrder'])
+        && request.resource.data.number == resource.data.number + 1
+        && orderAfter(request.resource.data.lastOrder).createdAt == request.time
+        && orderAfter(request.resource.data.lastOrder).number == request.resource.data.number;
+    }
+
+    // The order number a table is using until it pays, so that added items keep the same number.
+    match /tabs/{table} {
+      allow get: if true;
+      allow create: if request.resource.data.keys().hasOnly(['number', 'order'])
+        && orderAfter(request.resource.data.order).createdAt == request.time
+        && string(orderAfter(request.resource.data.order).table) == table
+        && getAfter(/databases/$(database)/documents/shop/counter).data.lastOrder == request.resource.data.order
+        && getAfter(/databases/$(database)/documents/shop/counter).data.number == request.resource.data.number;
+      allow delete: if isTeam();
+    }
+
+    // Orders being prepared. Everyone can read this, so it holds no table, name or items.
+    match /queue/{orderId} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['number', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && orderAfter(orderId).createdAt == request.time
+        && orderAfter(orderId).number == request.resource.data.number;
+      allow delete: if isTeam();
     }
 
     match /menu/{itemId} {
@@ -29,11 +81,11 @@ service cloud.firestore {
 
       // Customers may only lower stock, by exactly the quantity in an order created in the same
       // commit. The order's line for this item is checked here, not in /orders, because one
-      // order with 8 lines would exceed the limit of 1000 expressions per check.
+      // order with many lines would exceed the limit of 1000 expressions per check.
       function takenByNewOrder() {
-        let order = getAfter(/databases/$(database)/documents/orders/$(request.resource.data.lastOrder)).data;
+        let order = orderAfter(request.resource.data.lastOrder);
         let line = order.items[itemId];
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'lastOrder'])
+        return changesOnly(['stock', 'lastOrder'])
           && order.createdAt == request.time
           && resource.data.hidden == false
           && line.qty is int && line.qty >= 1 && line.qty <= 20
@@ -44,11 +96,14 @@ service cloud.firestore {
 
       allow read: if true;
       allow create: if isOwner() && validItem();
-      allow update: if (isOwner() && validItem()) || takenByNewOrder();
+      allow update: if (isOwner() && validItem())
+        || (isTeam() && validItem() && changesOnly(['stock']))
+        || takenByNewOrder();
     }
 
     match /orders/{orderId} {
-      // Rules have no loops, so each of the 8 possible lines is checked by position.
+      // Rules have no loops, so each of the 6 possible lines is checked by position.
+      // At most 6, because Firestore allows a commit's rules to read only 20 documents.
       // lastOrder proves that takenByNewOrder accepted the line's name, price and quantity.
       function lineOk(ids, i) {
         return ids.size() <= i
@@ -62,30 +117,32 @@ service cloud.firestore {
         let shop = get(/databases/$(database)/documents/shop/state).data;
         let i = d.items;
         let k = i.keys();
-        return d.keys().hasOnly(['table', 'customerName', 'items', 'total', 'status', 'createdAt', 'paidAt'])
+        return d.keys().hasOnly(['number', 'table', 'customerName', 'items', 'total', 'status', 'createdAt', 'paidAt'])
           && shop.open == true
           && d.table is int && d.table >= 1 && d.table <= shop.tables
+          && getAfter(/databases/$(database)/documents/tabs/$(string(d.table))).data.number == d.number
+          && existsAfter(/databases/$(database)/documents/queue/$(orderId))
           && d.customerName is string && d.customerName.size() <= 40
           && d.status == 'PREPARING'
           && d.paidAt == null
           && d.createdAt == request.time
-          && i is map && k.size() >= 1 && k.size() <= 8
+          && i is map && k.size() >= 1 && k.size() <= 6
           && lineOk(k, 0) && lineOk(k, 1) && lineOk(k, 2) && lineOk(k, 3)
-          && lineOk(k, 4) && lineOk(k, 5) && lineOk(k, 6) && lineOk(k, 7)
+          && lineOk(k, 4) && lineOk(k, 5)
           && d.total == lineTotal(i, k, 0) + lineTotal(i, k, 1) + lineTotal(i, k, 2) + lineTotal(i, k, 3)
-            + lineTotal(i, k, 4) + lineTotal(i, k, 5) + lineTotal(i, k, 6) + lineTotal(i, k, 7);
+            + lineTotal(i, k, 4) + lineTotal(i, k, 5);
       }
       function validStep() {
         let from = resource.data.status;
         let to = request.resource.data.status;
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        return changesOnly(['status'])
           && ((from == 'PREPARING' && to == 'READY')
             || (from == 'READY' && to == 'DELIVERED')
             || (from != 'CANCELLED' && to == 'CANCELLED' && resource.data.paidAt == null));
       }
       // Payment is separate from cooking: a table can pay at any time, usually at the end.
       function validPayment() {
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidAt'])
+        return changesOnly(['paidAt'])
           && resource.data.paidAt == null
           && request.resource.data.paidAt == request.time
           && resource.data.status != 'CANCELLED';
@@ -93,9 +150,9 @@ service cloud.firestore {
 
       // A customer can open their own order because only they know its random id.
       allow get: if true;
-      allow list: if isOwner();
+      allow list: if isTeam();
       allow create: if validOrder();
-      allow update: if isOwner() && (validStep() || validPayment());
+      allow update: if isTeam() && (validStep() || validPayment());
     }
   }
 }

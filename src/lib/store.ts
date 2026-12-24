@@ -1,11 +1,15 @@
 import {
-  addDoc, and, collection, doc, increment, onSnapshot, or, query, runTransaction,
+  addDoc, and, collection, deleteDoc, doc, getDoc, increment, onSnapshot, or, orderBy, query, runTransaction,
   serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import type { MenuItem, Order, OrderLine, OrderStatus, Shop } from './types';
+import type { MenuItem, Order, OrderLine, QueueEntry, Shop, StaffMember } from './types';
 
 const shopRef = doc(db, 'shop', 'state');
+const counterRef = doc(db, 'shop', 'counter');
+const tabRef = (table: number) => doc(db, 'tabs', String(table));
+const queueCol = collection(db, 'queue');
+const teamCol = collection(db, 'owners');
 const menuCol = collection(db, 'menu');
 const ordersCol = collection(db, 'orders');
 
@@ -33,6 +37,10 @@ export const watchOpenOrders = (cb: (orders: Order[]) => void, onError: OnError)
     const time = (o: Order) => o.createdAt?.toMillis() ?? Infinity;
     cb(orders.sort((a, b) => time(a) - time(b)));
   }, onError);
+
+/** Orders being prepared, first in line first. */
+export const watchQueue = (cb: (queue: QueueEntry[]) => void, onError: OnError) =>
+  onSnapshot(query(queueCol, orderBy('createdAt')), (s) => cb(s.docs.map((d) => ({ ...d.data(), id: d.id }) as QueueEntry)), onError);
 
 /** Orders paid between two times. */
 export const watchSales = (from: Date, to: Date, cb: (orders: Order[]) => void, onError: OnError) =>
@@ -76,6 +84,13 @@ async function tryOrder(table: number, customerName: string, cart: { item: MenuI
   const orderRef = doc(ordersCol);
   await runTransaction(db, async (tx) => {
     const fresh = await Promise.all(cart.map(({ item }) => tx.get(doc(menuCol, item.id))));
+    const tab = await tx.get(tabRef(table));
+    let number = tab.data()?.number as number | undefined;
+    if (number === undefined) {
+      number = (((await tx.get(counterRef)).data()?.number as number | undefined) ?? 0) + 1;
+      tx.update(counterRef, { number, lastOrder: orderRef.id });
+      tx.set(tabRef(table), { number, order: orderRef.id });
+    }
     const items: Record<string, OrderLine> = {};
     let total = 0;
     cart.forEach(({ item, qty }, i) => {
@@ -88,40 +103,66 @@ async function tryOrder(table: number, customerName: string, cart: { item: MenuI
       tx.update(doc(menuCol, item.id), { stock: now.stock - qty, lastOrder: orderRef.id });
     });
     tx.set(orderRef, {
-      table, customerName: customerName.trim(), items, total,
+      number, table, customerName: customerName.trim(), items, total,
       status: 'PREPARING', createdAt: serverTimestamp(), paidAt: null,
     });
+    tx.set(doc(queueCol, orderRef.id), { number, createdAt: serverTimestamp() });
   });
   return orderRef.id;
 }
 
-export const setStatus = (id: string, status: OrderStatus) => updateDoc(doc(ordersCol, id), { status });
+export async function setStatus(id: string, status: 'READY' | 'DELIVERED') {
+  const batch = writeBatch(db);
+  batch.update(doc(ordersCol, id), { status });
+  if (status === 'READY') batch.delete(doc(queueCol, id));
+  await batch.commit();
+}
 
-/** Marks a table's whole bill as paid. */
-export async function payBill(orders: Order[]) {
+/** Marks a table's whole bill as paid. Its next order gets a new number. */
+export async function payBill(table: number, orders: Order[]) {
   const batch = writeBatch(db);
   for (const o of orders) batch.update(doc(ordersCol, o.id), { paidAt: serverTimestamp() });
+  batch.delete(tabRef(table));
   await batch.commit();
 }
 
 /** Closes a delivered bill nobody paid. It is not counted as a sale, and nothing returns to stock. */
-export async function closeUnpaid(orders: Order[]) {
+export async function closeUnpaid(table: number, orders: Order[]) {
   const batch = writeBatch(db);
   for (const o of orders) batch.update(doc(ordersCol, o.id), { status: 'CANCELLED' });
+  batch.delete(tabRef(table));
   await batch.commit();
 }
 
-/** Cancels an unpaid order that was not delivered and puts its items back in stock. */
-export async function cancelOrder(order: Order) {
+/** Cancels an unpaid order that was not delivered and puts its items back in stock. `last`: nothing else is on the table's bill. */
+export async function cancelOrder(order: Order, last: boolean) {
   const batch = writeBatch(db);
   batch.update(doc(ordersCol, order.id), { status: 'CANCELLED' });
+  batch.delete(doc(queueCol, order.id));
+  if (last) batch.delete(tabRef(order.table));
   for (const [id, line] of Object.entries(order.items)) {
     batch.update(doc(menuCol, id), { stock: increment(line.qty) });
   }
   await batch.commit();
 }
 
-export const saveShop = (patch: Partial<Shop>) => setDoc(shopRef, patch, { merge: true });
+export const setTables = (tables: number) => setDoc(shopRef, { tables }, { merge: true });
+
+/** Opens or closes the shop. Order numbers start from 1 again the first time it opens each day. */
+export async function setOpen(open: boolean) {
+  if (open) {
+    const day = new Date().toDateString();
+    const counter = await getDoc(counterRef);
+    if (counter.data()?.day !== day) await setDoc(counterRef, { number: 0, day, lastOrder: '' });
+  }
+  await setDoc(shopRef, { open }, { merge: true });
+}
+
+export const watchStaff = (cb: (staff: StaffMember[]) => void, onError: OnError) =>
+  onSnapshot(query(teamCol, where('role', '==', 'staff')), (s) =>
+    cb(s.docs.map((d) => ({ phone: d.id, name: String(d.data().name) }))), onError);
+export const addStaff = ({ phone, name }: StaffMember) => setDoc(doc(teamCol, phone), { role: 'staff', name });
+export const removeStaff = (phone: string) => deleteDoc(doc(teamCol, phone));
 
 export async function setStock(updates: { id: string; stock: number }[]) {
   const batch = writeBatch(db);

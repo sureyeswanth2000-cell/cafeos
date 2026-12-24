@@ -3,21 +3,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { auth } from '../lib/auth';
 import { say } from '../lib/messages';
 import { canListen, canSpeak, hasVoice, listen, onVoicesChanged, speak } from '../lib/speech';
-import { payBill, saveShop, setStatus, setStock, watchOpenOrders, watchMenu, watchShop } from '../lib/store';
+import { payBill, setOpen, setStatus, setStock, watchOpenOrders, watchMenu, watchShop } from '../lib/store';
 import { billTotal, isAddition } from '../lib/tables';
-import { type Lang, LOW_STOCK, type MenuItem, type Order, type Shop } from '../lib/types';
+import { type Lang, LOW_STOCK, type MenuItem, type Order, type Role, type Shop } from '../lib/types';
 import { parseCommand } from '../lib/voice';
 import Bills from './Bills';
 import History from './History';
 import MenuEditor from './MenuEditor';
 import Orders from './Orders';
+import Staff from './Staff';
 import Stock from './Stock';
 import Tables from './Tables';
 
-const TABS = ['Orders', 'Bills', 'History', 'Stock', 'Menu', 'Tables'] as const;
+const TABS = ['Orders', 'Bills', 'History', 'Stock', 'Menu', 'Tables', 'Staff'] as const;
 type Tab = (typeof TABS)[number];
 
-export default function Dashboard() {
+export default function Dashboard({ role }: { role: Role }) {
+  const isOwner = role === 'owner';
   const [tab, setTab] = useState<Tab>('Orders');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('chaiflow-voice') === 'te' ? 'te' : 'en'));
   const [shop, setShop] = useState<Shop>();
@@ -100,7 +102,7 @@ export default function Dashboard() {
 
   const pay = useCallback(async (table: number, bill: Order[]) => {
     try {
-      await payBill(bill);
+      await payBill(table, bill);
       announce((l) => say.paid(l, table, billTotal(bill)));
     } catch {
       fail();
@@ -123,12 +125,12 @@ export default function Dashboard() {
     setNotice({ text: `Heard: “${text}”` });
 
     if (command.type === 'paid' || command.type === 'ready') {
-      const matches = open.filter((o) => o.table === command.table && (command.type === 'paid' ? o.paidAt === null : o.status === 'PREPARING'));
-      if (command.type === 'paid' && matches.length > 0) return pay(command.table, matches); // the whole bill
+      const matches = open.filter((o) => (command.by === 'table' ? o.table : o.number) === command.number && (command.type === 'paid' ? o.paidAt === null : o.status === 'PREPARING'));
+      if (command.type === 'paid' && matches.length > 0) return pay(matches[0]!.table, matches); // the whole bill
       if (matches.length === 1) return move(matches[0]!, 'READY');
       const problem = matches.length === 0 ? say.noMatch : say.several;
-      setNotice({ text: `Heard: “${text}”. ${problem('en', command.table)}`, bad: true });
-      return announce((l) => problem(l, command.table));
+      setNotice({ text: `Heard: “${text}”. ${problem('en', command)}`, bad: true });
+      return announce((l) => problem(l, command));
     }
     if (command.type === 'openOrders') {
       return announce((l) => say.openOrders(l, open.filter((o) => o.status === 'PREPARING')));
@@ -169,7 +171,7 @@ export default function Dashboard() {
       announce(say.goodMorning); // must start inside the tap, or mobile browsers block it
     }
     try {
-      await saveShop({ open });
+      await setOpen(open);
     } catch {
       fail();
     }
@@ -197,7 +199,7 @@ export default function Dashboard() {
       )}
       <header className="space-y-3 bg-bottle p-4 text-white print:hidden">
         <div className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-bold">ChaiFlow counter</h1>
+          <h1 className="text-xl font-bold">ChaiFlow counter{!isOwner && ' · Staff'}</h1>
           <button className="min-h-12 px-2 underline" onClick={() => signOut(auth)}>Sign out</button>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -220,8 +222,8 @@ export default function Dashboard() {
         )}
       </header>
 
-      <nav className="grid grid-cols-3 border-b-2 sm:grid-cols-6 border-neutral-300 print:hidden">
-        {TABS.map((t) => (
+      <nav className={`grid border-b-2 border-neutral-300 print:hidden ${isOwner ? 'grid-cols-4 sm:grid-cols-7' : 'grid-cols-3 sm:grid-cols-6'}`}>
+        {TABS.filter((t) => isOwner || t !== 'Staff').map((t) => (
           <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}
             className={`min-h-16 text-lg font-bold ${t === tab ? 'border-b-4 border-bottle text-bottle' : 'text-neutral-600'}`}>
             {t}{badge[t] ? ` (${badge[t]})` : ''}
@@ -234,8 +236,9 @@ export default function Dashboard() {
         {tab === 'Bills' && <Bills orders={unpaid} onPaid={pay} onFail={fail} />}
         {tab === 'History' && <History unpaid={billTotal(unpaid)} />}
         {tab === 'Stock' && <Stock items={menu} onSave={saveStock} onFail={fail} onDone={() => setTab('Orders')} />}
-        {tab === 'Menu' && <MenuEditor items={menu} onFail={fail} />}
-        {tab === 'Tables' && <Tables count={shop.tables} onFail={fail} />}
+        {tab === 'Menu' && <MenuEditor items={menu} canEdit={isOwner} onFail={fail} />}
+        {tab === 'Tables' && <Tables count={shop.tables} canEdit={isOwner} onFail={fail} />}
+        {tab === 'Staff' && isOwner && <Staff onFail={fail} />}
       </main>
 
       <div className="fixed inset-x-0 bottom-0 border-t-2 border-neutral-300 bg-white p-3 print:hidden">

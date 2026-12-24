@@ -2,7 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { addItem, addSampleMenu, type ItemFields, updateItem } from '../lib/store';
 import type { MenuItem } from '../lib/types';
 
-export default function MenuEditor({ items, onFail }: { items: MenuItem[]; onFail: () => void }) {
+export default function MenuEditor({ items, canEdit, onFail }: { items: MenuItem[]; canEdit: boolean; onFail: () => void }) {
   const [editing, setEditing] = useState<string>(); // item id, or 'new'
   const save = async (work: Promise<unknown>) => {
     try {
@@ -16,7 +16,8 @@ export default function MenuEditor({ items, onFail }: { items: MenuItem[]; onFai
   return (
     <>
       <h2 className="text-2xl font-bold">Menu</h2>
-      {items.length === 0 && (
+      {!canEdit && <p className="mt-1 text-lg">Only the owner can change the menu and prices.</p>}
+      {items.length === 0 && canEdit && (
         <div className="space-y-3 py-6">
           <p className="text-xl">No items yet. Start with four samples you can change, or add your own.</p>
           <button className="btn-xl w-full bg-leaf text-white" onClick={() => save(addSampleMenu())}>Add sample menu</button>
@@ -33,20 +34,20 @@ export default function MenuEditor({ items, onFail }: { items: MenuItem[]; onFai
                   <h3 className="text-2xl font-bold">{i.name}{i.hidden && ' (hidden)'}</h3>
                   <p className="text-xl">₹{i.price}{i.nameTe && ` · ${i.nameTe}`}</p>
                 </div>
-                <div className="flex gap-3">
+                {canEdit && <div className="flex gap-3">
                   <button className="btn-xl border-2 border-neutral-400" onClick={() => save(updateItem(i.id, { hidden: !i.hidden }))}>{i.hidden ? 'Show' : 'Hide'}</button>
                   <button className="btn-xl bg-bottle text-white" onClick={() => setEditing(i.id)}>Edit</button>
-                </div>
+                </div>}
               </div>
             )}
           </li>
         ))}
       </ul>
-      {editing === 'new' ? (
+      {canEdit && (editing === 'new' ? (
         <Form onCancel={() => setEditing(undefined)} onSave={(f) => save(addItem(f))} />
       ) : (
         <button className="btn-xl mt-4 w-full border-2 border-bottle text-bottle" onClick={() => setEditing('new')}>Add an item</button>
-      )}
+      ))}
     </>
   );
 }

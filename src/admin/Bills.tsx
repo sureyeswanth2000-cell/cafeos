@@ -28,7 +28,7 @@ function Bill({ table, orders, onPaid, onFail }: Props & { table: number }) {
         <span className="text-3xl font-bold tabular-nums">₹{total}</span>
       </div>
       <p className="text-lg">
-        {orders.length} {orders.length === 1 ? 'order' : 'orders'}{names && ` · ${names}`}
+        Order {[...new Set(orders.map((o) => `#${o.number}`))].join(', ')}{names && ` · ${names}`}
         {waiting > 0 && <strong className="block text-brick">{waiting} not delivered yet</strong>}
       </p>
       <ul className="flex-1 text-xl">
@@ -41,7 +41,7 @@ function Bill({ table, orders, onPaid, onFail }: Props & { table: number }) {
         await onPaid(table, orders);
         setBusy(false);
       }}>Payment Received ₹{total}</button>
-      {waiting === 0 && <Confirm label="Left without paying" yes="Close bill" onYes={() => closeUnpaid(orders).catch(onFail)} />}
+      {waiting === 0 && <Confirm label="Left without paying" yes="Close bill" onYes={() => closeUnpaid(table, orders).catch(onFail)} />}
     </li>
   );
 }

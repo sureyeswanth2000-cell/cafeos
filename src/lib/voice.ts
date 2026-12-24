@@ -3,7 +3,7 @@
 type Item = { id: string; name: string; nameTe: string };
 
 export type Command =
-  | { type: 'paid' | 'ready'; table: number }
+  | { type: 'paid' | 'ready'; by: 'table' | 'order'; number: number }
   | { type: 'openOrders' }
   | { type: 'stock'; updates: { id: string; stock: number }[]; unclear: string[] }
   | { type: 'unknown' };
@@ -34,6 +34,7 @@ const TABLE = new Set(['table', 'tables', 'టేబుల్', 'టేబుల
 const PAID = new Set(['paid', 'payment', 'received', 'పెయిడ్', 'పేమెంట్', 'కట్టారు', 'చెల్లించారు', 'ఇచ్చారు']);
 const READY = new Set(['ready', 'రెడీ', 'సిద్ధం']);
 const ORDERS = new Set(['order', 'orders', 'ఆర్డర్', 'ఆర్డర్స్', 'ఆర్డర్లు']);
+const NUMBER = new Set(['number', 'నంబర్', 'నెంబర్']);
 const OPEN = new Set(['open', 'pending', 'ఓపెన్', 'పెండింగ్']);
 const NOT = new Set(['not', "didn't", 'didnt', 'no', 'cancel', 'లేదు', 'కాలేదు', 'కట్టలేదు', 'రాలేదు']);
 // Heard instead of a number, right after "table".
@@ -144,7 +145,9 @@ export function parseCommand(text: string, items: Item[]): Command {
     // Money and food are involved, so anything uncertain does nothing.
     const numbers = tokens.filter((t) => typeof t === 'number');
     if (paid === ready || has(NOT) || numbers.length !== 1) return { type: 'unknown' };
-    return { type: paid ? 'paid' : 'ready', table: numbers[0]! };
+    // "4 paid" and "table number 4 paid" mean the table; "order 44 paid" means the order number.
+    const by = !has(TABLE) && (has(ORDERS) || has(NUMBER)) ? 'order' : 'table';
+    return { type: paid ? 'paid' : 'ready', by, number: numbers[0]! };
   }
   if (has(ORDERS) && (has(OPEN) || raw.length === 1)) return { type: 'openOrders' };
   if (has(TABLE)) return { type: 'unknown' };

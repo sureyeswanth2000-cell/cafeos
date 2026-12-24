@@ -13,7 +13,7 @@ function Home() {
     <main className="mx-auto max-w-md p-6 pt-20">
       <h1 className="text-3xl font-bold text-bottle">ChaiFlow</h1>
       <p className="mt-3 text-lg">To order, scan the QR code on your table.</p>
-      <Link to="/admin" className="mt-8 inline-block py-2 text-bottle underline">Café owner sign in</Link>
+      <Link to="/admin" className="mt-8 inline-block py-2 text-bottle underline">Counter sign in</Link>
     </main>
   );
 }

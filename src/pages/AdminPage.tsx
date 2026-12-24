@@ -5,8 +5,9 @@ import Dashboard from '../admin/Dashboard';
 import Login from '../admin/Login';
 import { auth } from '../lib/auth';
 import { db } from '../lib/firebase';
+import type { Role } from '../lib/types';
 
-type Access = 'checking' | 'owner' | 'not-owner' | 'error';
+type Access = 'checking' | Role | 'none' | 'error';
 
 export default function AdminPage() {
   const [user, setUser] = useState<User | null>();
@@ -19,22 +20,22 @@ export default function AdminPage() {
     let current = true;
     setAccess('checking');
     getDoc(doc(db, 'owners', user.phoneNumber ?? 'none'))
-      .then((d) => current && setAccess(d.exists() ? 'owner' : 'not-owner'))
+      .then((d) => current && setAccess(!d.exists() ? 'none' : d.data().role === 'staff' ? 'staff' : 'owner'))
       .catch(() => current && setAccess('error'));
     return () => { current = false; };
   }, [user, tries]);
 
   if (user === null) return <Login />;
   if (!user || access === 'checking') return <p className="p-6 text-lg">Loading…</p>;
-  if (access === 'owner') return <Dashboard />;
+  if (access === 'owner' || access === 'staff') return <Dashboard role={access} />;
 
   return (
     <main className="mx-auto max-w-md space-y-4 p-6 pt-12">
-      <h1 className="text-2xl font-bold">{access === 'error' ? 'Could not check your access' : 'This number is not an owner'}</h1>
+      <h1 className="text-2xl font-bold">{access === 'error' ? 'Could not check your access' : 'This number cannot use the counter'}</h1>
       <p className="text-lg">
         {access === 'error'
           ? 'Please check the internet and try again.'
-          : `In the Firebase console, add a document named ${user.phoneNumber} to the "owners" collection. Then try again.`}
+          : `Staff: ask the owner to add ${user.phoneNumber} in the Staff tab. Owner: add a document named ${user.phoneNumber} to the "owners" collection in the Firebase console. Then try again.`}
       </p>
       <button className="btn-xl w-full bg-bottle text-white" onClick={() => setTries((n) => n + 1)}>Try again</button>
       <button className="btn-xl w-full border-2 border-neutral-400" onClick={() => signOut(auth)}>Use another number</button>

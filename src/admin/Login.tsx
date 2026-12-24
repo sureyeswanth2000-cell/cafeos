@@ -58,7 +58,7 @@ export default function Login() {
   const field = 'mt-1 h-16 w-full rounded-xl border-2 border-neutral-500 px-4 text-2xl tabular-nums';
   return (
     <main className="mx-auto max-w-md p-6 pt-12">
-      <h1 className="text-3xl font-bold text-bottle">Café owner sign in</h1>
+      <h1 className="text-3xl font-bold text-bottle">Counter sign in</h1>
       {!sent ? (
         <form onSubmit={sendCode} className="mt-6 space-y-4">
           <label className="block text-lg font-medium">
