@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null
+        && 'phone_number' in request.auth.token
+        && exists(/databases/$(database)/documents/owners/$(request.auth.token.phone_number));
+    }
+
+    // Document id = owner's phone number, e.g. +919999999999. Added by hand in the Firebase console.
+    match /owners/{phone} {
+      allow get: if request.auth != null && request.auth.token.phone_number == phone;
+    }
+
+    match /shop/{doc} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    match /menu/{itemId} {
+      function validItem() {
+        let d = request.resource.data;
+        return d.name is string && d.name.size() > 0 && d.name.size() <= 40
+          && d.nameTe is string && d.nameTe.size() <= 40
+          && d.price is int && d.price > 0
+          && d.stock is int && d.stock >= 0
+          && d.hidden is bool;
+      }
+
+      // Customers may only lower stock, by exactly the quantity in an order created in the same
+      // commit. The order's line for this item is checked here, not in /orders, because one
+      // order with 8 lines would exceed the limit of 1000 expressions per check.
+      function takenByNewOrder() {
+        let order = getAfter(/databases/$(database)/documents/orders/$(request.resource.data.lastOrder)).data;
+        let line = order.items[itemId];
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'lastOrder'])
+          && order.createdAt == request.time
+          && resource.data.hidden == false
+          && line.qty is int && line.qty >= 1 && line.qty <= 20
+          && line == {'name': resource.data.name, 'nameTe': resource.data.nameTe, 'price': resource.data.price, 'qty': line.qty}
+          && request.resource.data.stock == resource.data.stock - line.qty
+          && request.resource.data.stock >= 0;
+      }
+
+      allow read: if true;
+      allow create: if isOwner() && validItem();
+      allow update: if (isOwner() && validItem()) || takenByNewOrder();
+    }
+
+    match /orders/{orderId} {
+      // Rules have no loops, so each of the 8 possible lines is checked by position.
+      // lastOrder proves that takenByNewOrder accepted the line's name, price and quantity.
+      function lineOk(ids, i) {
+        return ids.size() <= i
+          || getAfter(/databases/$(database)/documents/menu/$(ids[i])).data.lastOrder == orderId;
+      }
+      function lineTotal(items, ids, i) {
+        return ids.size() <= i ? 0 : items[ids[i]].price * items[ids[i]].qty;
+      }
+      function validOrder() {
+        let d = request.resource.data;
+        let shop = get(/databases/$(database)/documents/shop/state).data;
+        let i = d.items;
+        let k = i.keys();
+        return d.keys().hasOnly(['table', 'customerName', 'items', 'total', 'status', 'createdAt'])
+          && shop.open == true
+          && d.table is int && d.table >= 1 && d.table <= shop.tables
+          && d.customerName is string && d.customerName.size() <= 40
+          && d.status == 'PENDING_PAYMENT'
+          && d.createdAt == request.time
+          && i is map && k.size() >= 1 && k.size() <= 8
+          && lineOk(k, 0) && lineOk(k, 1) && lineOk(k, 2) && lineOk(k, 3)
+          && lineOk(k, 4) && lineOk(k, 5) && lineOk(k, 6) && lineOk(k, 7)
+          && d.total == lineTotal(i, k, 0) + lineTotal(i, k, 1) + lineTotal(i, k, 2) + lineTotal(i, k, 3)
+            + lineTotal(i, k, 4) + lineTotal(i, k, 5) + lineTotal(i, k, 6) + lineTotal(i, k, 7);
+      }
+      function validStep() {
+        let from = resource.data.status;
+        let to = request.resource.data.status;
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && ((from == 'PENDING_PAYMENT' && to in ['PREPARING', 'CANCELLED'])
+            || (from == 'PREPARING' && to == 'READY')
+            || (from == 'READY' && to == 'DELIVERED'));
+      }
+
+      // A customer can open their own order because only they know its random id.
+      allow get: if true;
+      allow list: if isOwner();
+      allow create: if validOrder();
+      allow update: if isOwner() && validStep();
+    }
+  }
+}
