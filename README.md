@@ -3,7 +3,7 @@
 Table ordering for a busy tea café. Customers scan a QR code and order from their phone. The owner runs everything from one counter phone, by button or by voice, in English or Telugu. No payment gateway: a table can order as often as it likes, pays one bill at the end, and the owner confirms the payment by hand.
 
 - `/table/4`: the customer's menu, live order status and bill for Table 4. Each customer can choose English or Telugu, and turn on voice updates.
-- `/admin`: orders, bills, daily sales, stock, menu and QR codes, for the owner and staff
+- `/admin`: orders, bills, sales history, stock, menu and QR codes, for the owner and staff
 
 Built with React, Vite, Tailwind CSS and Firebase (Firestore and phone sign-in).
 
@@ -54,7 +54,9 @@ If a table has two orders being prepared when you say "ready", or the command is
 ## Good to know
 
 - Orders go straight to the kitchen, before payment. Stock is taken at that moment, and cancelling an undelivered order puts it back.
-- Sales count an order on the day it is paid. Bills closed with "Left without paying" are not counted.
+- A table that orders again before paying adds to its existing order. The counter hears "1 more item added to Table 4 order".
+- The waiting count at the top of `/admin` shows only while the shop is open. Closing the shop stops new orders, but unfinished orders and unpaid bills stay until you deal with them.
+- **History** shows one day, the last 7 days, or any dates and times you choose. Sales count on the day they are paid, and everything a table pays together is one order. Bills closed with "Left without paying" are not counted.
 - The bill on a customer's phone covers orders from that phone. The counter's bill covers the whole table.
 - Everyone in `owners` can do everything in `/admin`, including seeing sales and changing prices.
 - Customers do not sign in, so anyone with a table link can place an order while the shop is open. Cancel any that look fake. `firestore.rules` stops them changing prices, stock or order status.

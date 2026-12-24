@@ -1,24 +1,35 @@
 import { useState } from 'react';
 import { cancelOrder } from '../lib/store';
+import { isAddition } from '../lib/tables';
 import type { Order } from '../lib/types';
 import Confirm from './Confirm';
 
 type Props = {
+  /** Every open order, including delivered ones still to be paid. */
   orders: Order[];
   onMove: (order: Order, to: 'READY' | 'DELIVERED') => Promise<void>;
   onFail: () => void;
 };
 
+/** One card per table. Later orders from the same table are added to its card. */
 export default function Orders({ orders, ...rest }: Props) {
-  if (orders.length === 0) return <p className="py-10 text-xl">Nothing to prepare. New orders appear here and are read out loud.</p>;
+  const tables = [...Map.groupBy(orders.filter((o) => o.status !== 'DELIVERED'), (o) => o.table)];
+  if (tables.length === 0) return <p className="py-10 text-xl">Nothing to prepare. New orders appear here and are read out loud.</p>;
   return (
-    <ul className="grid gap-4 sm:grid-cols-2">
-      {orders.map((o) => <Card key={o.id} order={o} {...rest} />)}
+    <ul className="grid items-start gap-4 sm:grid-cols-2">
+      {tables.map(([table, list]) => (
+        <li key={table} className="overflow-hidden rounded-xl border-2 border-neutral-400">
+          <h2 className="bg-marigold px-4 py-2 text-3xl font-bold">Table {table}</h2>
+          <ul className="divide-y-2 divide-neutral-300">
+            {list.map((o) => <Part key={o.id} order={o} added={isAddition(o, orders)} {...rest} />)}
+          </ul>
+        </li>
+      ))}
     </ul>
   );
 }
 
-function Card({ order, onMove, onFail }: Omit<Props, 'orders'> & { order: Order }) {
+function Part({ order, added, onMove, onFail }: Omit<Props, 'orders'> & { order: Order; added: boolean }) {
   const [busy, setBusy] = useState(false);
   const ready = order.status === 'READY';
   const move = async (to: 'READY' | 'DELIVERED') => {
@@ -27,29 +38,29 @@ function Card({ order, onMove, onFail }: Omit<Props, 'orders'> & { order: Order 
     setBusy(false);
   };
   return (
-    <li className="flex flex-col overflow-hidden rounded-xl border-2 border-neutral-400">
-      <div className={`flex items-center justify-between px-4 py-2 ${ready ? 'bg-leaf text-white' : 'bg-marigold'}`}>
-        <h2 className="text-3xl font-bold">Table {order.table}</h2>
-        <span className="text-lg font-bold">{ready ? 'Ready' : 'Preparing'}</span>
-      </div>
-      <div className="flex flex-1 flex-col gap-3 p-4">
-        <p className="text-neutral-700">
-          {order.createdAt?.toDate().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
-          {order.customerName && <span className="break-words"> · {order.customerName}</span>}
-        </p>
-        <ul className="flex-1 text-2xl font-semibold">
-          {Object.entries(order.items).map(([id, l]) => <li key={id}>{l.qty} × {l.name}</li>)}
-        </ul>
-        <p className="text-2xl font-bold tabular-nums">₹{order.total}{order.paidAt !== null && ' · Paid'}</p>
-        {ready ? (
-          <button disabled={busy} className="btn-xl min-h-20 w-full bg-bottle text-white" onClick={() => move('DELIVERED')}>Delivered</button>
-        ) : (
-          <button disabled={busy} className="btn-xl min-h-20 w-full bg-leaf text-white" onClick={() => move('READY')}>
-            Mark Ready & Deliver to Table {order.table}
-          </button>
-        )}
-        {order.paidAt === null && <Confirm label="Cancel order" yes="Yes, cancel" onYes={() => cancelOrder(order).catch(onFail)} />}
-      </div>
+    <li className="flex flex-col gap-3 p-4">
+      <p className="flex items-baseline justify-between gap-3 text-lg">
+        <strong>{added ? 'Added to this order' : 'Order'}</strong>
+        <strong className={ready ? 'text-leaf' : ''}>{ready ? 'Ready' : 'Preparing'}</strong>
+      </p>
+      <ul className="text-2xl font-semibold">
+        {Object.entries(order.items).map(([id, l]) => <li key={id}>{l.qty} × {l.name}</li>)}
+      </ul>
+      <p className="text-lg">
+        <span className="font-bold tabular-nums">₹{order.total}{order.paidAt !== null && ' · Paid'}</span>
+        <span className="break-words text-neutral-700">
+          {' · '}{order.createdAt?.toDate().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+          {order.customerName && ` · ${order.customerName}`}
+        </span>
+      </p>
+      {ready ? (
+        <button disabled={busy} className="btn-xl min-h-20 w-full bg-bottle text-white" onClick={() => move('DELIVERED')}>Delivered</button>
+      ) : (
+        <button disabled={busy} className="btn-xl min-h-20 w-full bg-leaf text-balance text-white" onClick={() => move('READY')}>
+          Mark Ready & Deliver to Table {order.table}
+        </button>
+      )}
+      {order.paidAt === null && <Confirm label="Cancel this" yes="Yes, cancel" onYes={() => cancelOrder(order).catch(onFail)} />}
     </li>
   );
 }

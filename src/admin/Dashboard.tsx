@@ -4,16 +4,17 @@ import { auth } from '../lib/auth';
 import { say } from '../lib/messages';
 import { canListen, canSpeak, hasVoice, listen, onVoicesChanged, speak } from '../lib/speech';
 import { payBill, saveShop, setStatus, setStock, watchOpenOrders, watchMenu, watchShop } from '../lib/store';
+import { billTotal, isAddition } from '../lib/tables';
 import { type Lang, LOW_STOCK, type MenuItem, type Order, type Shop } from '../lib/types';
 import { parseCommand } from '../lib/voice';
 import Bills from './Bills';
+import History from './History';
 import MenuEditor from './MenuEditor';
 import Orders from './Orders';
-import Sales from './Sales';
 import Stock from './Stock';
 import Tables from './Tables';
 
-const TABS = ['Orders', 'Bills', 'Sales', 'Stock', 'Menu', 'Tables'] as const;
+const TABS = ['Orders', 'Bills', 'History', 'Stock', 'Menu', 'Tables'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function Dashboard() {
@@ -47,7 +48,10 @@ export default function Dashboard() {
       watchShop(setShop, lost),
       watchOpenOrders((list) => {
         for (const o of list) {
-          if (known && !known.has(o.id) && o.status === 'PREPARING') announce((l) => say.newOrder(l, o));
+          if (known && !known.has(o.id) && o.status === 'PREPARING') {
+            const bill = billTotal(list.filter((x) => x.table === o.table && x.paidAt === null));
+            announce((l) => (isAddition(o, list) ? say.added(l, o, bill) : say.newOrder(l, o)));
+          }
         }
         known = new Set([...(known ?? []), ...list.map((o) => o.id)]);
         setOrders(list);
@@ -97,7 +101,7 @@ export default function Dashboard() {
   const pay = useCallback(async (table: number, bill: Order[]) => {
     try {
       await payBill(bill);
-      announce((l) => say.paid(l, table, bill.reduce((sum, o) => sum + o.total, 0)));
+      announce((l) => say.paid(l, table, billTotal(bill)));
     } catch {
       fail();
     }
@@ -181,6 +185,16 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto max-w-5xl pb-44 print:max-w-none print:pb-0">
+      {shop.open && (
+        <dl aria-label="Waiting now" className="sticky top-0 z-10 grid grid-cols-3 bg-marigold text-center print:hidden">
+          {[['Waiting', toServe.filter((o) => o.status === 'PREPARING').length], ['Ready', toServe.filter((o) => o.status === 'READY').length], ['Unpaid tables', badge.Bills]].map(([label, n]) => (
+            <div key={label} className="flex flex-col-reverse py-2">
+              <dt className="font-semibold">{label}</dt>
+              <dd className="text-3xl leading-tight font-bold tabular-nums">{n}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <header className="space-y-3 bg-bottle p-4 text-white print:hidden">
         <div className="flex items-center justify-between gap-3">
           <h1 className="text-xl font-bold">ChaiFlow counter</h1>
@@ -216,9 +230,9 @@ export default function Dashboard() {
       </nav>
 
       <main className="p-4 print:p-0">
-        {tab === 'Orders' && <Orders orders={toServe} onMove={move} onFail={fail} />}
+        {tab === 'Orders' && <Orders orders={orders} onMove={move} onFail={fail} />}
         {tab === 'Bills' && <Bills orders={unpaid} onPaid={pay} onFail={fail} />}
-        {tab === 'Sales' && <Sales unpaid={unpaid.reduce((sum, o) => sum + o.total, 0)} />}
+        {tab === 'History' && <History unpaid={billTotal(unpaid)} />}
         {tab === 'Stock' && <Stock items={menu} onSave={saveStock} onFail={fail} onDone={() => setTab('Orders')} />}
         {tab === 'Menu' && <MenuEditor items={menu} onFail={fail} />}
         {tab === 'Tables' && <Tables count={shop.tables} onFail={fail} />}

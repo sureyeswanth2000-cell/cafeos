@@ -16,6 +16,13 @@ export const say = {
     l === 'te'
       ? `టేబుల్ ${o.table} నుండి కొత్త ఆర్డర్. ${lines(l, o.items)}. మొత్తం ${o.total} రూపాయలు.`
       : `New order from Table ${o.table}. ${lines(l, o.items)}. Total ${o.total} rupees.`,
+  /** A table that already has an unpaid order wants more. */
+  added: (l: Lang, o: Order, bill: number) => {
+    const n = Object.values(o.items).reduce((sum, i) => sum + i.qty, 0);
+    return l === 'te'
+      ? `టేబుల్ ${o.table} ఆర్డర్‌కి ఇంకా ${n} ఐటమ్${n === 1 ? '' : 'స్'} చేర్చారు. ${lines(l, o.items)}. మొత్తం బిల్లు ${bill} రూపాయలు.`
+      : `${n} more ${n === 1 ? 'item' : 'items'} added to Table ${o.table} order. ${lines(l, o.items)}. The bill is now ${bill} rupees.`;
+  },
   lowStock: (l: Lang, i: MenuItem) =>
     l === 'te'
       ? `స్టాక్ తక్కువగా ఉంది. ${nameIn(l, i)} ${i.stock} మాత్రమే మిగిలాయి.`
